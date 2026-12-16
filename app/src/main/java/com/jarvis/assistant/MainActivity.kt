@@ -39,6 +39,19 @@ class MainActivity : Activity() {
         }
 
         root.addView(label("सिरी", 30f))
+        val crash = prefs.getString("crash", "") ?: ""
+        if (crash.isNotBlank()) {
+            root.addView(label("पिछली बार ऐप crash हुआ था। ये error का screenshot भेज दो:", 15f))
+            root.addView(TextView(this).apply {
+                text = crash
+                textSize = 10f
+                setTextIsSelectable(true)
+            })
+            root.addView(button("Error साफ़ करो") {
+                prefs.edit().remove("crash").apply()
+                recreate()
+            })
+        }
         root.addView(label("स्टेप 1: API key डालो (free: aistudio.google.com से Gemini key, या Claude key sk-ant-...)", 15f))
         val keyBox = EditText(this).apply {
             hint = "sk-ant-..."

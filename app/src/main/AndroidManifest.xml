@@ -23,6 +23,7 @@
     </queries>
 
     <application
+        android:name=".SiriApp"
         android:label="Siri"
         android:allowBackup="false">
 
