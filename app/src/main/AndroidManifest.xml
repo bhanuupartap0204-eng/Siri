@@ -43,7 +43,7 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <service
-            android:name=".SiriService"
+            android:name=".JarvisService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
             <meta-data
@@ -55,12 +55,12 @@
         </service>
 
         <service
-            android:name=".SiriSessionService"
+            android:name=".JarvisSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
 
         <service
-            android:name=".SiriRecognitionService"
+            android:name=".JarvisRecognitionService"
             android:exported="true">
             <intent-filter>
                 <category android:name="android.intent.category.DEFAULT" />
