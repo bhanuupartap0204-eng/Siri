@@ -39,7 +39,7 @@ class MainActivity : Activity() {
         }
 
         root.addView(label("सिरी", 30f))
-        root.addView(label("स्टेप 1: Claude API key डालो (console.anthropic.com से बनती है)", 15f))
+        root.addView(label("स्टेप 1: API key डालो (free: aistudio.google.com से Gemini key, या Claude key sk-ant-...)", 15f))
         val keyBox = EditText(this).apply {
             hint = "sk-ant-..."
             setText(prefs.getString("key", ""))

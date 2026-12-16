@@ -8,10 +8,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Dimaag: key "sk-ant-" se shuru ho to Claude, warna Google Gemini (free tier).
+ */
 object Brain {
-    const val MODEL = "claude-haiku-5-5"   // chaho to "claude-sonnet-5-5" kar do
+    const val CLAUDE_MODEL = "claude-haiku-5-5"
+    // Pehla model na chale to agla try hota hai
+    private val GEMINI_MODELS = listOf("gemini-3.8-flash", "gemini-3.7-flash", "gemini-2.5-flash")
 
     class Result(val action: String, val args: JSONObject, val reply: String)
+
+    private class Http(val code: Int, val body: String)
 
     private val history = mutableListOf<Pair<String, String>>()
 
@@ -56,49 +63,98 @@ Actions और उनके args:
         while (history.isNotEmpty() && history[0].first != "user") history.removeAt(0)
 
         try {
-            val msgs = JSONArray()
-            for ((role, content) in history) {
-                msgs.put(JSONObject().put("role", role).put("content", content))
-            }
             val now = SimpleDateFormat("EEEE dd MMMM yyyy, HH:mm", Locale.ENGLISH).format(Date())
-            val body = JSONObject()
-                .put("model", MODEL)
-                .put("max_tokens", 500)
-                .put("system", SYSTEM + "\nअभी का समय: " + now)
-                .put("messages", msgs)
-
-            val conn = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
-            try {
-                conn.requestMethod = "POST"
-                conn.connectTimeout = 15000
-                conn.readTimeout = 30000
-                conn.doOutput = true
-                conn.setRequestProperty("x-api-key", apiKey)
-                conn.setRequestProperty("anthropic-version", "2023-06-01")
-                conn.setRequestProperty("content-type", "application/json")
-                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val resp = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                if (code !in 200..299) throw RuntimeException("API error $code: $resp")
-
-                val txt = JSONObject(resp).getJSONArray("content").getJSONObject(0).getString("text")
-                val s = txt.indexOf('{')
-                val e = txt.lastIndexOf('}')
-                val obj = JSONObject(txt.substring(s, e + 1))
-                history.add("assistant" to txt)
-                return Result(
-                    obj.optString("action", "chat"),
-                    obj.optJSONObject("args") ?: JSONObject(),
-                    obj.optString("reply", "")
-                )
-            } finally {
-                conn.disconnect()
-            }
+            val system = SYSTEM + "\nअभी का समय: " + now
+            val raw = if (apiKey.startsWith("sk-ant")) askClaude(apiKey, system) else askGemini(apiKey, system)
+            val s = raw.indexOf('{')
+            val e = raw.lastIndexOf('}')
+            val obj = JSONObject(raw.substring(s, e + 1))
+            history.add("assistant" to raw)
+            return Result(
+                obj.optString("action", "chat"),
+                obj.optJSONObject("args") ?: JSONObject(),
+                obj.optString("reply", "")
+            )
         } catch (e: Exception) {
             if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.size - 1)
             throw e
         }
+    }
+
+    private fun post(url: String, headers: Map<String, String>, body: JSONObject): Http {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.doOutput = true
+            conn.setRequestProperty("content-type", "application/json")
+            for ((k, v) in headers) conn.setRequestProperty(k, v)
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val resp = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            return Http(code, resp)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun askClaude(key: String, system: String): String {
+        val msgs = JSONArray()
+        for ((role, content) in history) {
+            msgs.put(JSONObject().put("role", role).put("content", content))
+        }
+        val body = JSONObject()
+            .put("model", CLAUDE_MODEL)
+            .put("max_tokens", 500)
+            .put("system", system)
+            .put("messages", msgs)
+        val r = post(
+            "https://api.anthropic.com/v1/messages",
+            mapOf("x-api-key" to key, "anthropic-version" to "2023-06-01"),
+            body
+        )
+        if (r.code !in 200..299) throw RuntimeException("Claude error " + r.code + ": " + r.body.take(200))
+        return JSONObject(r.body).getJSONArray("content").getJSONObject(0).getString("text")
+    }
+
+    private fun askGemini(key: String, system: String): String {
+        val contents = JSONArray()
+        for ((role, content) in history) {
+            contents.put(
+                JSONObject()
+                    .put("role", if (role == "assistant") "model" else "user")
+                    .put("parts", JSONArray().put(JSONObject().put("text", content)))
+            )
+        }
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            .put("contents", contents)
+            .put("generationConfig", JSONObject()
+                .put("responseMimeType", "application/json")
+                .put("maxOutputTokens", 1000))
+
+        var lastErr = ""
+        for (m in GEMINI_MODELS) {
+            val r = post(
+                "https://generativelanguage.googleapis.com/v1beta/models/" + m + ":generateContent",
+                mapOf("x-goog-api-key" to key),
+                body
+            )
+            if (r.code in 200..299) {
+                val parts = JSONObject(r.body).getJSONArray("candidates").getJSONObject(0)
+                    .getJSONObject("content").getJSONArray("parts")
+                val sb = StringBuilder()
+                for (i in 0 until parts.length()) {
+                    val p = parts.getJSONObject(i)
+                    if (!p.optBoolean("thought", false)) sb.append(p.optString("text"))
+                }
+                return sb.toString()
+            }
+            lastErr = "Gemini " + m + " " + r.code + ": " + r.body.take(200)
+            if (r.code == 401 || r.code == 403) break
+        }
+        throw RuntimeException(lastErr)
     }
 }
